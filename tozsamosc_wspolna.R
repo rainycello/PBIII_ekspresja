@@ -1,32 +1,80 @@
 rm(list = ls())
 ## =============================================================================
 ## tozsamosc_wspolna.R
+## Script for verification of control samples from 12 datasets
+## (joint cell identity check: every control sample, one method, one set of reference genes)
 ##
-## Wspólna kontrola tożsamości komórek: WSZYSTKIE próbki kontrolne ze WSZYSTKICH zbiorów naraz
-## (analiza główna, wrażliwość, ex vivo E-MEXP-455 i Kawka 2024), identyczną metodą dla każdej próbki.
+## PURPOSE
+##   Before the meta-analysis, every control sample is checked for cell identity: does its
+##   expression profile agree with its annotated cell type (omental HPMC or endothelial cells)?
+##   All samples are scored together, with the same reference genes and the same marker panel,
+##   so that no dataset is judged by its own, dataset-specific rule.
 ##
-## Kroki dla każdej próbki:
-##   1. znormalizowane wartości log2 (jak w analizie głównej);
-##   2. z-score w obrębie próbki: z = (log2 genu - średnia) / SD, gdzie średnia i SD są liczone
-##      z genów "linijki", czyli genów zmierzonych we WSZYSTKICH 12 zbiorach, łącznie z Kawką
-##      (ta sama linijka dla każdej próbki);
-##   3. wynik mezotelialny = średnia z genów panelu mezotelium; wynik śródbłonkowy = średnia z
-##      genów panelu śródbłonka (geny panelu zmierzone we wszystkich 12 zbiorach);
-##   4. margines tożsamości = wynik własnego typu minus wynik drugiego typu
-##      (HPMC: mezotelialny - śródbłonkowy; EC: śródbłonkowy - mezotelialny);
-##   5. IDENTITY FAILED, gdy margines <= 0 (markery drugiego typu co najmniej tak wysokie jak własne).
-##      LOW MARKERS (wynik własnego typu > 1 SD poniżej mediany wszystkich próbek tego typu) to tylko
-##      ostrzeżenie, nie podstawa wykluczenia.
+## DATASETS INCLUDED (12; control samples only)
+##   Omental HPMC, main analysis:   E-MTAB-7485, E-MTAB-6351, GSE121372, GSE92453, GSE146955,
+##                                  Kawka et al. 2024 (matrix provided by the authors)
+##   Omental HPMC, sensitivity:     E-MTAB-7793, GSE92454
+##   Endothelial cells, main:       GSE87295 (HUVEC), GSE116428 (HUVEC), GSE219078 (HDMEC)
+##   Endothelial cells, ex vivo:    E-MEXP-455 (dermal blood endothelial cells, validation)
+##   Sample details: technical replicates are combined during preprocessing, so each sample is
+##   one biological unit (E-MTAB-6351: NM_avg and NMS_avg; GSE146955: one value per donor;
+##   GSE92453: C1 to C4 from the dye-swap model; E-MTAB-7485 and E-MTAB-7793: wells pooled by
+##   the original authors). GSE121372: only the 24 h control is used.
 ##
-## Warianty wrażliwości (raport, nic nie wykluczamy):
-##   - linijka 9404: średnia i SD z genów wspólnych dla 11 zbiorów publicznych (bez Kawki; dla Kawki
-##     ich część obecna w jej macierzy), czyli poprzednia wersja główna;
-##   - panel bez KDR (HPA: KDR jest "group enriched" także w komórkach mezotelium);
-##   - panel bez BNC1 (słabe poparcie w literaturze);
-##   - panel bez KDR i bez BNC1.
+## NOT INCLUDED
+##   - All non-control samples (treated arms of every dataset, e.g. TGF-beta treated HPMC of
+##     Kawka et al.; they belong to the second analysis, healthy versus treated HPMC).
+##   - GSE130888 (parietal peritoneum, scRNA-seq, HC rep1 to rep3): processed separately from
+##     FASTQ (Cell Ranger) and validated at the level of annotated cell clusters, not as bulk
+##     samples.
+##   - E-MEXP-167 (adipose tissue microvascular endothelial cells): processed by the pipeline,
+##     but not part of the dataset list of this study.
 ##
-## Niczego nie nadpisuje poza własnym folderem wyników. Wyniki: walidacja_tozsamosci_wspolna/
-## Uruchom z katalogu projektu:
+## SAMPLES EXCLUDED IN TECHNICAL QC ARE STILL SCORED
+##   GSE116428 GSM3231495 (NT-F_rep3, SRR7451448) was excluded before analysis for library
+##   quality (20.3% of reads assigned to genes versus 36.5% to 55.5% in the other libraries;
+##   outlier in relative log expression and sample-to-sample correlation). It is nevertheless
+##   included here (16 GSE116428 libraries, file from gse116428_z_wykluczona.R and
+##   rnaseq_z_zerami.R), so that its identity is documented. It is shown with its QC reason in
+##   column qc_status and is not used for the cell type medians. It PASSES the identity check,
+##   so its exclusion rests on library quality alone.
+##
+## METHOD (per sample)
+##   1. Normalised log2 expression, as in the main analysis. Bulk RNA-seq: every gene of the
+##      Ensembl 112 annotation counts as measured; genes with zero counts in all libraries of a
+##      dataset are kept with value 0 (rnaseq_z_zerami.R).
+##   2. Within-sample z-score: z = (log2 - mean) / SD, with mean and SD taken over the reference
+##      genes ("ruler"): genes with a value in every sample of all 12 datasets, including
+##      Kawka et al. 2024 (4,649 genes in the run of 25 Dec 2026). Same ruler for every sample.
+##   3. Mesothelial score = mean z of CALB2, BNC1, KRT8, KRT19; endothelial score = mean z of
+##      KDR, SOX18, RAMP2, CLDN5. All eight genes are measured in all 12 datasets; they were
+##      chosen a priori from sources independent of the analysed datasets (Litvinukova et al.
+##      2020, Supplementary Table 8; Norreen-Thorsen et al. 2022; Human Protein Atlas).
+##   4. Identity margin = score of the annotated cell type minus score of the other type
+##      (HPMC: mesothelial minus endothelial; EC: endothelial minus mesothelial).
+##   5. IDENTITY FAILED when the margin is 0 or below. This is the only exclusion criterion;
+##      the main analysis (analiza_glowna_v3.R) reads the excluded samples from this output.
+##      LOW MARKERS (own score more than 1 SD below the median of samples of the same type that
+##      passed QC) is a warning only.
+##
+## SENSITIVITY VARIANTS (reported, nothing excluded on their basis)
+##   - ruler of the 11 public datasets (without Kawka et al. 2024);
+##   - panel without KDR (KDR is also enriched in mesothelial cells, Human Protein Atlas);
+##   - panel without BNC1; panel without KDR and BNC1.
+##
+## RESULT (run of 25 Dec 2026, E-MTAB-6351 annotated with GPL21185; 54 control samples, including 1 excluded in QC)
+##   One sample fails the identity check: GSE87295 GSM2327328 (HUVEC; identity margin -0.93;
+##   endothelial markers low, mesenchymal and keratin genes high). It fails in every
+##   sensitivity variant and is excluded from the main analysis. All other samples pass,
+##   including GSM3231495.
+##
+## OUTPUT (never overwrites an existing results folder)
+##   walidacja_tozsamosci_wspolna/cell_identity_all_samples.xlsx
+##     sheets: per_sample (scores, margin, flag, qc_status, sensitivity flags),
+##             per_gene_z (z-score of each panel gene), settings
+##   walidacja_tozsamosci_wspolna/Figure_cell_identity_all_samples.svg / .pdf
+##
+## RUN (from the project directory, after gse116428_z_wykluczona.R and rnaseq_z_zerami.R)
 ##   ~/miniconda/bin/Rscript tozsamosc_wspolna.R 2>&1 | tee tozsamosc_wspolna.log
 ## =============================================================================
 suppressMessages({ library(openxlsx); library(ggplot2); library(ggrepel) })
